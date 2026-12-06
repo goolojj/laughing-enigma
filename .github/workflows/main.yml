@@ -1,146 +1,84 @@
-package com.phantomclient.modules;
+name: Build Phantom Client 1.21.11 JAR
 
-import com.phantomclient.config.PhantomConfig;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.registry.tag.ItemTags;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
+on:
+  push:
+  workflow_dispatch:
 
-import java.util.Random;
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-public class PhantomAimModule {
+      - name: Auto-unzip if folder missing
+        run: |
+          if [ ! -d "PhantomClient_v3" ] && ls *.zip 1> /dev/null 2>&1; then
+            for f in *.zip; do unzip -o "$f"; done
+          fi
 
-    private final Random random = new Random();
-    private float driftYaw = 0f;
-    private float driftPitch = 0f;
-    private int tickCounter = 0;
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
 
-    public void applyPreset(PhantomConfig.AimMode mode) {
-        PhantomConfig.aimMode = mode;
-        if (mode == PhantomConfig.AimMode.PHANTOM) {
-            PhantomConfig.aimFov = 54.0f;
-            PhantomConfig.aimSpeed = 0.14f;
-        } else {
-            PhantomConfig.aimFov = 86.0f;
-            PhantomConfig.aimSpeed = 0.27f;
-        }
-        PhantomConfig.save();
-    }
+      - name: Set up Gradle 9.2.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
 
-    public void onTick(MinecraftClient mc) {
-        if (!PhantomConfig.aimEnabled || mc.player == null || mc.world == null || mc.currentScreen != null) {
-            return;
-        }
+      - name: Build Fabric 1.21.11 JAR
+        run: |
+          if [ -d "PhantomClient_v3" ] && [ -f "PhantomClient_v3/build.gradle" ]; then
+            cd PhantomClient_v3
+          fi
+          gradle build --no-daemon
 
-        // 1. Weapon check (1.21.11 Tag-based check)
-        if (PhantomConfig.aimOnlyWeapons) {
-            ItemStack held = mc.player.getMainHandStack();
-            if (!(held.isIn(ItemTags.SWORDS) || held.isIn(ItemTags.AXES))) return;
-        }
+      - name: Upload Phantom Client 1.21.11 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhantomClient-v3-1.21.11-JAR
+          path: "**/build/libs/phantom-client-1.21.11-*.jar"
+name: Build Phantom Client 1.21.11 JAR
 
-        // 2. Click check
-        if (PhantomConfig.aimOnlyClicking && !mc.options.attackKey.isPressed()) {
-            return;
-        }
+on:
+  push:
+  workflow_dispatch:
 
-        boolean isPhantom = (PhantomConfig.aimMode == PhantomConfig.AimMode.PHANTOM);
-        double deadzoneExpand = isPhantom ? 0.13 : 0.04;
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-        PlayerEntity target = findBestTarget(mc, PhantomConfig.aimFov);
-        if (target == null) return;
+      - name: Auto-unzip if folder missing
+        run: |
+          if [ ! -d "PhantomClient_v3" ] && ls *.zip 1> /dev/null 2>&1; then
+            for f in *.zip; do unzip -o "$f"; done
+          fi
 
-        // 3. Hitbox Deadzone
-        if (isCrosshairInsideBox(mc, target.getBoundingBox().expand(deadzoneExpand))) {
-            return;
-        }
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
 
-        // 4. Lower-Chest Dynamic Target Height
-        double heightRatio = target.isOnGround() ? 0.56 : 0.42;
-        Vec3d aimPoint = new Vec3d(
-                target.getX(),
-                target.getY() + (target.getHeight() * heightRatio),
-                target.getZ()
-        );
+      - name: Set up Gradle 9.2.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
 
-        // 5. Micro-Randomization every 6 ticks
-        if (++tickCounter % 6 == 0) {
-            float maxDrift = isPhantom ? 1.15f : 0.50f;
-            driftYaw = (random.nextFloat() - 0.5f) * maxDrift;
-            driftPitch = (random.nextFloat() - 0.5f) * (maxDrift * 0.75f);
-        }
+      - name: Build Fabric 1.21.11 JAR
+        run: |
+          if [ -d "PhantomClient_v3" ] && [ -f "PhantomClient_v3/build.gradle" ]; then
+            cd PhantomClient_v3
+          fi
+          gradle build --no-daemon
 
-        float[] targetRot = getRotationsTo(mc.player.getEyePos(), aimPoint);
-        float desiredYaw = targetRot[0] + driftYaw;
-        float desiredPitch = MathHelper.clamp(targetRot[1] + driftPitch, -89.5f, 89.5f);
-
-        float yawDiff = MathHelper.wrapDegrees(desiredYaw - mc.player.getYaw());
-        float pitchDiff = desiredPitch - mc.player.getPitch();
-
-        // 6. Bezier Ease-Out Speed Curve
-        float angleDist = Math.abs(yawDiff);
-        float curveScale = MathHelper.clamp(angleDist / 25.0f, 0.45f, 1.15f);
-        float effectiveSpeed = PhantomConfig.aimSpeed * curveScale;
-
-        float stepYaw = yawDiff * effectiveSpeed;
-        float stepPitch = pitchDiff * (effectiveSpeed * 0.72f);
-
-        // 7. Exact Mouse Sensitivity GCD Quantization
-        float gcd = getMouseGCD(mc);
-        if (gcd > 0.0001f) {
-            stepYaw -= (stepYaw % gcd);
-            stepPitch -= (stepPitch % gcd);
-        }
-
-        mc.player.setYaw(mc.player.getYaw() + stepYaw);
-        mc.player.setPitch(MathHelper.clamp(mc.player.getPitch() + stepPitch, -90.0f, 90.0f));
-    }
-
-    private PlayerEntity findBestTarget(MinecraftClient mc, float maxFov) {
-        PlayerEntity best = null;
-        float closestFov = maxFov;
-
-        for (Entity entity : mc.world.getEntities()) {
-            if (!(entity instanceof PlayerEntity player)) continue;
-            if (player == mc.player || !player.isAlive() || player.isSpectator()) continue;
-            if (mc.player.isTeammate(player)) continue;
-            if (mc.player.distanceTo(player) > PhantomConfig.aimRange) continue;
-
-            Vec3d chest = new Vec3d(player.getX(), player.getY() + player.getHeight() * 0.56, player.getZ());
-            float[] rot = getRotationsTo(mc.player.getEyePos(), chest);
-            float fovDist = Math.abs(MathHelper.wrapDegrees(rot[0] - mc.player.getYaw()));
-            if (fovDist < closestFov) {
-                closestFov = fovDist;
-                best = player;
-            }
-        }
-        return best;
-    }
-
-    private boolean isCrosshairInsideBox(MinecraftClient mc, Box box) {
-        Vec3d start = mc.player.getEyePos();
-        Vec3d look = mc.player.getRotationVec(1.0f);
-        Vec3d end = start.add(look.multiply(PhantomConfig.aimRange));
-        return box.raycast(start, end).isPresent();
-    }
-
-    private float[] getRotationsTo(Vec3d from, Vec3d to) {
-        double dx = to.x - from.x;
-        double dy = to.y - from.y;
-        double dz = to.z - from.z;
-        double distXZ = Math.sqrt(dx * dx + dz * dz);
-
-        float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float pitch = (float) (-Math.toDegrees(Math.atan2(dy, distXZ)));
-        return new float[]{yaw, pitch};
-    }
-
-    private float getMouseGCD(MinecraftClient mc) {
-        double sens = mc.options.getMouseSensitivity().getValue();
-        double f = sens * 0.6 + 0.2;
-        return (float) (f * f * f * 8.0 * 0.15);
-    }
-}
+      - name: Upload Phantom Client 1.21.11 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhantomClient-v3-1.21.11-JAR
+          path: "**/build/libs/phantom-client-1.21.11-*.jar"
